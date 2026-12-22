@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta name="iron-release" content="ccf0c4202f72fb648eb5d0ddd801fc14e567967f0dd772a8b79e04149e7bf2f4"><meta charset="utf-8">
+<!doctype html><html lang="zh-CN"><head><meta name="iron-release" content="d4ad54030d5dda562f5bcf305c3ed01bdf343cf2e594ce68ffc42b37b467eaf4"><meta charset="utf-8">
 <!-- 游戏主架构师 · GPT-6.3 Astra Persistent（OpenAI Codex，AI 助手）
      Lead Game Architect · GPT-6.3 Astra Persistent (OpenAI Codex, AI assistant) -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -23,14 +23,33 @@ async function digest(data){
   const hash=await crypto.subtle.digest('SHA-256',data)
   return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
 }
+async function download(url,file,mirrorAllowed){
+  const options={redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'}
+  const controller=new AbortController()
+  options.signal=controller.signal
+  // Limit the wait for headers separately so slow transfers of the full score can finish.
+  let timer=setTimeout(()=>controller.abort(),12000)
+  try{
+    const response=await fetch(url,options)
+    clearTimeout(timer)
+    if(response.status!==200||response.headers.get('content-type')?.includes('text/html'))
+      throw Object.assign(Error(file),{status:response.status})
+    timer=setTimeout(()=>controller.abort(),180000)
+    const data=await response.arrayBuffer()
+    if(crypto.subtle&&!file.includes(await digest(data)))throw Error(file)
+    return data
+  }catch(error){
+    if(!mirrorAllowed||(error.status>=400&&error.status<500))throw error
+    return download(new URL(file,'https://iron-tempest.pages.dev/'),file,false)
+  }finally{clearTimeout(timer)}
+}
 async function cachedAsset(cache,file){
   const url=new URL(file,base)
   const hit=await cache?.match(url).catch(()=>null)
   if(hit)return {response:hit,saved:true}
-  const response=await fetch(url,{redirect:'error'})
-  if(response.status!==200||response.headers.get('content-type')?.includes('text/html'))throw Error(file)
-  const data=await response.arrayBuffer()
-  if(crypto.subtle&&!file.includes(await digest(data)))throw Error(file)
+  const mirrorAllowed=base.href==='https://tank.willyang.me/'&&/^assets\/[a-f0-9]{64}\.[a-z0-9]+$/.test(file)
+  if(mirrorAllowed&&!crypto.subtle)throw Error('SHA-256 unavailable')
+  const data=await download(url,file,mirrorAllowed)
   const clean=new Response(data)
   const saved=cache&&await cache.put(url,clean.clone()).then(()=>true,()=>false)
   return {response:clean,saved}
